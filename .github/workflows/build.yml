@@ -39,7 +39,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/orig"
           docker pull -q "$ORIGINAL"
-          docker save "$ORIGINAL" > "$RUNNER_TEMP/orig/img.tar"
+          id=$(docker image inspect -f '{{.Id}}' "$ORIGINAL")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          docker save "$id" > "$RUNNER_TEMP/orig/img.tar"
           rc=0
           docker run --rm -v "$RUNNER_TEMP/orig:/w" "$TRIVY" image \
             --input /w/img.tar --scanners vuln --severity HIGH,CRITICAL \
@@ -61,7 +63,10 @@ jobs:
 
       - name: Original als :stable veröffentlichen
         if: github.event_name != 'pull_request' && steps.wahl.outputs.nimm == 'original'
-        run: docker buildx imagetools create -t "$IMAGE:stable" "$ORIGINAL"
+        # Genau das oben geladene und gescannte Image, kein erneutes Auflösen des Tags.
+        run: |
+          docker tag "${{ steps.wahl.outputs.id }}" "$IMAGE:stable"
+          docker push "$IMAGE:stable"
 
       - name: Image bauen (lokal)
         if: github.event_name == 'pull_request' || steps.wahl.outputs.nimm == 'eigenbau'
@@ -78,7 +83,7 @@ jobs:
           tag=$(sed -n "s/^ARG UPSTREAM_TAG=v//p" Dockerfile)
           grep -q "^FROM authelia/authelia:${tag}@sha256:" Dockerfile
           # Nie älter als das Original werden (Datenbank könnte schon migriert sein).
-          docker run --rm "$ORIGINAL" authelia --version | tee /dev/stderr | grep -qw "v${tag}"
+          docker run --rm "${{ steps.wahl.outputs.id }}" authelia --version | tee /dev/stderr | grep -qw "v${tag}"
           docker run --rm ah:test authelia --version | tee /dev/stderr | grep -q "v${tag}-hardened"
 
       - name: Funktionstest (Original, Eigenbau, zurück zum Original)
