@@ -33,7 +33,9 @@ B=http://127.0.0.1:19091
 H=(-H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: auth.example.com')
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 soll() { [ "$2" = "$3" ] && echo "  ok: $1 ($2)" || { echo "  FEHLER: $1: $2 statt $3"; docker logs at | tail -20; exit 1; }; }
-authz() { code -b "$J" -H 'X-Forwarded-Method: GET' -H 'X-Forwarded-Proto: https' -H "X-Forwarded-Host: $1.example.com" -H 'X-Forwarded-Uri: /' -H 'Accept: application/json' "$B/auth/api/authz/forward-auth"; }
+# curl schickt Cookies für example.com nicht an 127.0.0.1, deshalb von Hand.
+cookie() { sed -n 's/^[Ss]et-[Cc]ookie: \(authelia_session=[^;]*\).*/\1/p' "$J" | tail -1; }
+authz() { code -H "Cookie: $(cookie)" -H 'X-Forwarded-Method: GET' -H 'X-Forwarded-Proto: https' -H "X-Forwarded-Host: $1.example.com" -H 'X-Forwarded-Uri: /' -H 'Accept: application/json' "$B/auth/api/authz/forward-auth"; }
 pruefe() {
   echo "== $1"
   docker rm -f at >/dev/null 2>&1 || true
@@ -46,7 +48,7 @@ pruefe() {
   js=$(curl -s "${H[@]}" $B/auth/ | grep -oE 'static/js/[^"]+\.js' | head -1); test -n "$js"
   soll "Skriptdatei" "$(code "${H[@]}" "$B/auth/$js")" 200
   soll "ohne Anmeldung gesperrt" "$(authz eins)" 401
-  p() { code -c "$J" "${H[@]}" -H 'Content-Type: application/json' -d "{\"username\":\"test\",\"password\":\"$1\",\"keepMeLoggedIn\":false}" $B/auth/api/firstfactor; }
+  p() { code -D "$J" "${H[@]}" -H 'Content-Type: application/json' -d "{\"username\":\"test\",\"password\":\"$1\",\"keepMeLoggedIn\":false}" $B/auth/api/firstfactor; }
   soll "falsches Passwort" "$(p falsch)" 401
   soll "richtiges Passwort" "$(p "$PW")" 200
   soll "nach Anmeldung frei" "$(authz eins)" 200
